@@ -36,7 +36,7 @@ backend/    = Tauri 的 src-tauri/，单 crate weekpage（lib weekpage + bin wee
   src/db/                 唯一写路径：journal（撤销）、history、sort_key、snapshot、settings + 各仓储
   src/platform/           唯一允许 cfg(target_os) 的地方
   src/i18n.rs             托盘菜单 / 通知的中英文字（Lang、resolve、Text）
-scripts/    check.sh · gen-contracts.sh · check-boundaries.sh · check-no-cjk.py · check-ui-copy.py · sync-agent-config.sh · readme-media/（README 截图与 GIF）
+scripts/    check.sh · gen-contracts.sh · check-boundaries.sh · check-no-cjk.py · check-ui-copy.py · readme-media/（README 截图与 GIF）
 ```
 
 ## 改共享契约时

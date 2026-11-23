@@ -50,8 +50,8 @@ if [ "$mode" = win ]; then
   exit 0
 fi
 
-step "1. agent config mirror (scripts/sync-agent-config.sh --check)"
-bash scripts/sync-agent-config.sh --check
+step "1. agent config mirror (.agents/scripts/sync-agent-config.sh --check)"
+bash .agents/scripts/sync-agent-config.sh --check
 
 step "2. CJK: none in CI config / Rust logs / errors; UI copy only in the i18n resources"
 # Windows runners ship `python` but not always a working `python3`.

@@ -170,7 +170,7 @@ macOS 默认把 ⌃⌥Space 给了「选择输入法菜单中的下一个输入�
 - Node 24 + pnpm 10
 - Rust：rustup（仓库根 `rust-toolchain.toml` 固定 1.97.1 + rustfmt + clippy，第一次 cargo 会自动装）
 - macOS：Xcode Command Line Tools；Windows：WebView2（Win11 自带）+ MSVC Build Tools
-- **Windows 上 clone 之前**：打开「开发者模式」，并执行 `git config --global core.symlinks true`——`.claude/` 里是指向 `.agents/` 的软链接，没开就会变成普通文本文件（`bash scripts/sync-agent-config.sh --heal` 可以修复）。
+- **Windows 上 clone 之前**：打开「开发者模式」，并执行 `git config --global core.symlinks true`——`.claude/` 里是指向 `.agents/` 的软链接，没开就会变成普通文本文件（`bash .agents/scripts/sync-agent-config.sh --heal` 可以修复）。
 
 ```bash
 pnpm -C frontend install
