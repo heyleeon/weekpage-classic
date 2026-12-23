@@ -114,7 +114,7 @@
 ## 下载
 
 - **macOS 13+**（Apple 芯片和 Intel 通用）：到 [Releases](https://github.com/heyleeon/weekpage-classic/releases/latest) 下载 `WeekPage_<版本>_universal.dmg`，已签名并经 Apple 公证，打开后把 WeekPage 拖进「应用程序」。
-- **Windows**：还没有安装包，请从源码构建（见下面）。Windows 版只经过 CI 验证：每次推送都会在 Windows 上编译并打出 NSIS 安装包，真机上还没跑过。真机验收的清单见 [`docs/roadmap.md`](docs/roadmap.md)。
+- **Windows**：还没有安装包，请从源码构建（见下面）。Windows 版只在 CI 上验证过：能编译、能打出 NSIS 安装包（手动触发，不是每次推送都跑），真机上还没跑过。真机验收的清单见 [`docs/roadmap.md`](docs/roadmap.md)。
 
 ## 怎么用
 

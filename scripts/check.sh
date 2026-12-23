@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# check.sh — the single quality gate, run before every commit and by CI.
+# check.sh — the single quality gate. The merge hook (.githooks/) and release.sh run all of it on this
+# machine; CI runs only `fe`, on Linux.
 #
 #   scripts/check.sh        # everything: shared checks + frontend + backend
 #   scripts/check.sh fe     # shared checks + frontend (steps 1-6)
@@ -7,7 +8,7 @@
 #   scripts/check.sh win    # only: cargo check for x86_64-pc-windows-gnu (SKIP when no toolchain)
 #
 # `win` is an early signal that the cfg(windows) branches compile; it does not replace a real
-# Windows build (CI on windows-latest, or a manual run on a real Windows machine, see docs/roadmap.md).
+# Windows build (the check workflow started by hand, or a run on a real Windows machine, see docs/roadmap.md).
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 

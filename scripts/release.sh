@@ -3,7 +3,8 @@
 # notarized and stapled (.app and DMG). It stops at the DMG; publishing is `gh release create`.
 #
 #   scripts/release.sh                 # signed + notarized if the credentials are there, else says why not
-#   scripts/release.sh --publishable   # fail instead of falling back (use this for a real release)
+#   scripts/release.sh --publishable   # a real release: runs the full scripts/check.sh first, needs a clean
+#                                      # tree, and fails instead of falling back
 #
 # Credentials are environment variables. If $WEEKPAGE_RELEASE_ENV (default
 # ~/.config/weekpage/release.env) exists it is sourced first; keep it chmod 600, outside the repo.
@@ -86,12 +87,21 @@ for v in /Volumes/WeekPage /Volumes/WeekPage\ *; do
   hdiutil detach "$v" >/dev/null 2>&1 || echo "  warning: could not detach $v" >&2
 done
 
+if [ "$publishable" -eq 1 ]; then
+  [ -z "$(git status --porcelain)" ] || die "--publishable needs a clean working tree"
+fi
+
 # The front end is built by a whole npm toolchain; it never needs the signing credentials.
 without_secrets() {
   env -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID -u APPLE_SIGNING_IDENTITY \
     -u APPLE_API_KEY -u APPLE_API_ISSUER -u APPLE_API_KEY_PATH "$@"
 }
 without_secrets pnpm -C frontend install --frozen-lockfile
+# CI does not run the macOS checks, so a release runs them here.
+if [ "$publishable" -eq 1 ]; then
+  note "running scripts/check.sh"
+  without_secrets bash scripts/check.sh
+fi
 without_secrets pnpm -C frontend build
 
 # beforeBuildCommand is dropped (null) so the CLI does not rebuild the front end with credentials.

@@ -46,8 +46,8 @@ scripts/    check.sh · gen-contracts.sh · check-boundaries.sh · check-no-cjk.
 ## 命令速查
 
 ```bash
-bash scripts/check.sh            # 全部质量门（提交前必跑）
-bash scripts/check.sh fe         # 只跑前端那半
+bash scripts/check.sh            # 全部质量门：只在本机跑，合并（--no-ff）时由 .githooks/ 自动跑，发版时 release.sh 会跑
+bash scripts/check.sh fe         # 只跑前端那半（CI 每次推送在 Linux 上跑的就是它；CI 不用 macOS）
 bash scripts/check.sh be         # 只跑 Rust 那半
 bash scripts/check.sh win        # Windows 交叉检查（工具链没装就 SKIP）
 bash scripts/gen-contracts.sh    # 改了 model.rs / commands.rs / seed.rs 后重新生成 bindings.ts 与 demo-snapshot.json

@@ -1,0 +1,42 @@
+#!/bin/sh
+# 合并门禁：完整检查只在本机跑，云端不用 macOS runner
+#
+# 合并进别的分支时跑这个仓的门禁。git merge 把合并结果写进工作区、还没生成合并提交时调用它，
+# 所以门禁查的就是合并以后的代码。退出码不是 0，合并提交就不生成：改好以后 git add、git commit
+# 完成合并，那时 pre-commit 会再跑一次门禁。
+# 平时提交、推送都不跑门禁；测试、构建什么时候跑，写代码的人或 agent 自己判断。
+#
+# 门禁入口按下面的顺序自动认，认到第一个就跑：
+#   scripts/check.sh → package.json 里的 check 脚本（pnpm check）→ Makefile 的 check → Makefile 的 verify
+# 打开方式：git config core.hooksPath .githooks（一个仓设一次，所有 worktree 生效；
+# pnpm 仓由 package.json 的 prepare 设）。
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+
+if [ -f scripts/check.sh ]; then
+  gate="bash scripts/check.sh"
+elif [ -f package.json ] && grep -q '"check"[[:space:]]*:' package.json; then
+  # 合并改了锁文件时先装依赖，不然门禁会用旧的 node_modules 跑。
+  if ! git diff --cached --quiet HEAD -- pnpm-lock.yaml 2>/dev/null; then
+    echo "== merge gate: pnpm-lock.yaml changed, installing dependencies first"
+    pnpm install --frozen-lockfile
+  fi
+  gate="pnpm check"
+elif [ -f Makefile ] && grep -q '^check:' Makefile; then
+  gate="make check"
+elif [ -f Makefile ] && grep -q '^verify:' Makefile; then
+  gate="make verify"
+else
+  echo "merge gate: no gate entry found (scripts/check.sh, pnpm check, make check, make verify); merging without it" >&2
+  exit 0
+fi
+
+# git 给 hook 设了这几个环境变量；门禁里的脚本要是去别的仓跑 git（比如读品牌仓），会被它们指回本仓。
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_REFLOG_ACTION
+
+echo "== merge gate: $gate"
+if ! $gate; then
+  echo "merge gate: '$gate' failed, so the merge commit was not created." >&2
+  echo "merge gate: fix it, then 'git add' and 'git commit' to finish the merge (or 'git merge --abort')." >&2
+  exit 1
+fi
