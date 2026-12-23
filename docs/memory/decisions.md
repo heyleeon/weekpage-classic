@@ -512,3 +512,11 @@ Supersedes 2026-10-06 15:00:00 +00:00 那条「代价」里的「品牌仓的规
 - 离正中不到 24 就吸附并清掉记录。不用双击：双击在 Mac 上的意思是缩放，容易误触，而且要多加一条命令。
 - macOS 在 `WeekPagePanel` 里重写 `performWindowDragWithEvent:` 来认出用户的拖动，另见 lessons 同一时间的条目。
 **代价**：在系统设置里重新排列屏幕后，坐标变了的那块屏幕要重新拖一次。想把窗口放在离正中 24 以内又不居中，做不到。Windows 靠鼠标键判断，还没有实测。
+
+---
+
+## 2026-12-23 10:37:27 +00:00: macOS 检查只在本机跑，云端只留 Linux
+
+**背景**：每次推送都在云端跑 macOS 和 Windows，慢，还会因为分不到 macOS 机器而失败。
+**选择**：完整的 `scripts/check.sh` 在本机跑：`git merge --no-ff` 时由 `.githooks/` 跑，`release.sh --publishable` 出包前再跑一遍。云端推送后只在 Linux 上跑 `check.sh fe`；Windows 那一项改成手动触发。
+**代价**：Windows 编译坏了不会马上发现，改 Windows 代码或发版前要手动跑一次 `gh workflow run check.yml`。
