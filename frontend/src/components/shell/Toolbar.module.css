@@ -8,6 +8,23 @@
   margin: var(--toolbar-margin-top) var(--toolbar-margin-right) 0 var(--toolbar-margin-left);
 }
 
+/* The drag region covers the whole top of the window: also the margins and the ring around the
+   paper, up to the window's edges (fixed, so the paper does not clip it). A click on a
+   pseudo-element counts as a click on the header, which carries the drag attribute. */
+.toolbar::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: calc(var(--paper-inset) + var(--toolbar-margin-top) + var(--toolbar-h));
+}
+
+/* The title and the controls stay above it. */
+.toolbar > * {
+  position: relative;
+}
+
 .right {
   display: flex;
   align-items: center;

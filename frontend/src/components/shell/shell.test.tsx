@@ -83,6 +83,11 @@ describe("Toolbar / PageTitle / PageSwitch", () => {
     expect(screen.getByRole("button", { name: /任务/ }).getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelector("header")?.hasAttribute("data-tauri-drag-region")).toBe(true);
     expect(screen.getByRole("group").hasAttribute("data-tauri-drag-region")).toBe(false);
+    // Every part of the title drags too: a bare attribute covers only the element itself.
+    const title = screen.getByRole("heading");
+    for (const el of [title, ...title.querySelectorAll("*")]) {
+      expect(el.hasAttribute("data-tauri-drag-region")).toBe(true);
+    }
   });
 
   it("right side order: calendar [回到今天] [设置] [页面], tasks [归档] [设置] [页面]", () => {

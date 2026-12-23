@@ -1,9 +1,10 @@
 //! Main window show / hide / focus behaviour (architecture §4).
 //!
 //! Pure parts (unit tested): which monitor the cursor is on ([`pick_monitor`]), where the window
-//! goes on it ([`place`]), what the toggle shortcut does ([`toggle_action`]) and whether a focus
+//! goes on it ([`place`], [`restore`]), where a drag left it ([`dropped`]), what the toggle shortcut does ([`toggle_action`]) and whether a focus
 //! loss hides the window ([`blur_hides`]).
 
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,8 @@ use tauri::{
 };
 
 use super::{ShellState, lock};
+use crate::AppState;
+use crate::db::settings;
 use crate::error::AppError;
 use crate::model::{HiddenPayload, ShownPayload, ShownReason};
 use crate::platform;
@@ -27,6 +30,11 @@ pub const SMALL_SCREEN_RATIO: f64 = 0.92;
 pub const BLUR_DEBOUNCE_MS: u64 = 150;
 /// A focus loss this soon after a show is ignored.
 pub const SHOW_GRACE_MS: u64 = 300;
+/// Dropping the window this close to the centre (logical points, both axes) snaps it to the
+/// centre and forgets the remembered position of that screen.
+pub const CENTRE_SNAP: f64 = 24.0;
+/// How often a running window drag is checked for its end.
+const DRAG_POLL_MS: u64 = 40;
 
 pub fn main_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, AppError> {
     app.get_webview_window(MAIN_LABEL)
@@ -150,6 +158,105 @@ pub fn place(m: &MonitorInfo, logical_desktop: bool) -> Placement {
     }
 }
 
+// ── Pure: remembered positions ───────────────────────────────────────────────────────────────
+
+/// Where the user left the window, per screen ([`monitor_key`]): the offset of its top-left
+/// corner from the screen's top-left corner, in logical points. No entry = centred.
+pub type WindowPositions = BTreeMap<String, (i32, i32)>;
+
+/// Desktop units per logical point on a monitor (see `platform::logical_desktop`).
+fn units_per_point(m: &MonitorInfo, logical_desktop: bool) -> f64 {
+    if logical_desktop || m.scale <= 0.0 {
+        1.0
+    } else {
+        m.scale
+    }
+}
+
+/// A monitor's rectangle in desktop units.
+fn in_desktop(m: &MonitorInfo, r: Rect, logical_desktop: bool) -> Rect {
+    if logical_desktop && m.scale > 0.0 {
+        r.scaled(m.scale)
+    } else {
+        r
+    }
+}
+
+/// Names a screen: the model name plus its place in the arrangement, because two screens of the
+/// same model report the same name.
+pub fn monitor_key(name: Option<&str>, m: &MonitorInfo, logical_desktop: bool) -> String {
+    let f = in_desktop(m, m.frame, logical_desktop);
+    format!("{}@{:.0},{:.0}", name.unwrap_or("?"), f.x, f.y)
+}
+
+/// Top-left that centres a window of `size` (logical points) in the work area, desktop units.
+fn centred(m: &MonitorInfo, size: (f64, f64), logical_desktop: bool) -> (f64, f64) {
+    let u = units_per_point(m, logical_desktop);
+    let work = in_desktop(m, m.work, logical_desktop);
+    (
+        (work.x + (work.w - size.0 * u) / 2.0).round(),
+        (work.y + (work.h - size.1 * u) / 2.0).round(),
+    )
+}
+
+/// Moves a placement to the remembered `offset`, kept entirely inside the work area (the screen
+/// may have become smaller since).
+pub fn restore(
+    p: Placement,
+    m: &MonitorInfo,
+    offset: (i32, i32),
+    logical_desktop: bool,
+) -> Placement {
+    let u = units_per_point(m, logical_desktop);
+    let frame = in_desktop(m, m.frame, logical_desktop);
+    let work = in_desktop(m, m.work, logical_desktop);
+    let keep = |v: f64, start: f64, room: f64| v.min(start + room.max(0.0)).max(start).round();
+    Placement {
+        position: (
+            keep(
+                frame.x + f64::from(offset.0) * u,
+                work.x,
+                work.w - p.size.0 * u,
+            ),
+            keep(
+                frame.y + f64::from(offset.1) * u,
+                work.y,
+                work.h - p.size.1 * u,
+            ),
+        ),
+        ..p
+    }
+}
+
+/// Where a drag left the window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Dropped {
+    /// Close enough to the centre: snap to this position (desktop units), remember nothing.
+    Centre((f64, f64)),
+    /// Remember this offset (see [`WindowPositions`]).
+    At((i32, i32)),
+}
+
+/// `position` (desktop units) and `size` (logical points) of the window when it was let go.
+pub fn dropped(
+    m: &MonitorInfo,
+    position: (f64, f64),
+    size: (f64, f64),
+    logical_desktop: bool,
+) -> Dropped {
+    let u = units_per_point(m, logical_desktop);
+    let centre = centred(m, size, logical_desktop);
+    let snap = CENTRE_SNAP * u;
+    if (position.0 - centre.0).abs() <= snap && (position.1 - centre.1).abs() <= snap {
+        return Dropped::Centre(centre);
+    }
+    let frame = in_desktop(m, m.frame, logical_desktop);
+    Dropped::At((
+        ((position.0 - frame.x) / u).round() as i32,
+        ((position.1 - frame.y) / u).round() as i32,
+    ))
+}
+
 // ── Pure: toggle and blur ────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,7 +333,8 @@ fn desktop_position(logical: bool, (x, y): (f64, f64)) -> Position {
     }
 }
 
-/// Moves the window onto the cursor's monitor, sizes it there, centres it in the work area.
+/// Moves the window onto the cursor's monitor, sizes it there and puts it where the user last left
+/// it on that monitor (centred in the work area when it was never dragged there).
 fn position_on_cursor_monitor<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) {
     let monitors = match app.available_monitors() {
         Ok(m) if !m.is_empty() => m,
@@ -257,7 +365,15 @@ fn position_on_cursor_monitor<R: Runtime>(app: &AppHandle<R>, window: &WebviewWi
     }) {
         log::warn!("show: cursor is not on any monitor, falling back to the primary monitor");
     }
-    let p = place(&infos[index], logical);
+    let mut p = place(&infos[index], logical);
+    let key = monitor_key(
+        monitors[index].name().map(String::as_str),
+        &infos[index],
+        logical,
+    );
+    if let Some(offset) = read_positions(app).get(&key) {
+        p = restore(p, &infos[index], *offset, logical);
+    }
     // Move first, then size (mixed scale factors: sizing on the old screen would jump).
     let _ = window.set_position(desktop_position(logical, p.anchor));
     let _ = window.set_size(LogicalSize::new(p.size.0, p.size.1));
@@ -268,6 +384,134 @@ fn position_on_cursor_monitor<R: Runtime>(app: &AppHandle<R>, window: &WebviewWi
         p.size,
         p.position
     );
+}
+
+/// Remembered positions: a `cache:*` entry of this computer's settings table.
+const POSITIONS_KEY: &str = "cache:window-positions";
+
+fn read_positions<R: Runtime>(app: &AppHandle<R>) -> WindowPositions {
+    let Some(state) = app.try_state::<AppState>() else {
+        return WindowPositions::new();
+    };
+    match state
+        .db
+        .with_conn(|c| settings::get_cache(c, POSITIONS_KEY))
+    {
+        Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_else(|e| {
+            log::warn!("window positions unreadable ({e}), centring");
+            WindowPositions::new()
+        }),
+        Ok(None) => WindowPositions::new(),
+        Err(e) => {
+            log::warn!("reading window positions failed ({e}), centring");
+            WindowPositions::new()
+        }
+    }
+}
+
+fn write_positions<R: Runtime>(
+    app: &AppHandle<R>,
+    positions: &WindowPositions,
+) -> Result<(), AppError> {
+    let Some(state) = app.try_state::<AppState>() else {
+        return Ok(());
+    };
+    let json = serde_json::to_string(positions)
+        .map_err(|e| AppError::platform(format!("window positions: {e}")))?;
+    let now = state.clock.now_ms();
+    state
+        .db
+        .with_conn(|c| settings::set_cache(c, POSITIONS_KEY, &json, now))
+}
+
+/// The window moved. If that was the user dragging it, wait for the release, then remember the
+/// place ([`finish_drag`]) and take the focus back in case it went elsewhere during the drag:
+/// a window must not vanish the moment it is put down. Until then `dragging` keeps a focus loss from hiding the window.
+fn on_moved<R: Runtime>(app: &AppHandle<R>) {
+    let Some(s) = app.try_state::<ShellState>() else {
+        return;
+    };
+    if !platform::user_drags_window() || s.dragging.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while platform::mouse_pressed() {
+            tokio::time::sleep(Duration::from_millis(DRAG_POLL_MS)).await;
+        }
+        // Let the last move land before reading the position back.
+        tokio::time::sleep(Duration::from_millis(DRAG_POLL_MS)).await;
+        if let Err(e) = finish_drag(&app) {
+            log::warn!("window drag: remembering the position failed: {e}");
+        }
+        if let Err(e) = refocus(&app) {
+            log::warn!("window drag: taking the focus back failed: {e}");
+        }
+        if let Some(s) = app.try_state::<ShellState>() {
+            s.dragging.store(false, Ordering::SeqCst);
+        }
+    });
+}
+
+/// Focuses the window again if it is visible and lost the focus.
+fn refocus<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    let window = main_window(app)?;
+    if window.is_visible()? && !window.is_focused()? {
+        platform::show_panel(&window)?;
+    }
+    Ok(())
+}
+
+/// Remembers where the window was dropped, or snaps it to the centre (see [`dropped`]).
+fn finish_drag<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    let window = main_window(app)?;
+    let logical = platform::logical_desktop();
+    let scale = window.scale_factor()?.max(f64::MIN_POSITIVE);
+    let (pos, size) = (window.outer_position()?, window.outer_size()?);
+    let size = (
+        f64::from(size.width) / scale,
+        f64::from(size.height) / scale,
+    );
+    let units = if logical { scale } else { 1.0 };
+    let position = (f64::from(pos.x) / units, f64::from(pos.y) / units);
+    let middle = (
+        position.0 + size.0 * scale / units / 2.0,
+        position.1 + size.1 * scale / units / 2.0,
+    );
+    let monitors = app.available_monitors()?;
+    let infos: Vec<MonitorInfo> = monitors.iter().map(monitor_info).collect();
+    // `middle` is in desktop units already, hence the primary scale of 1.
+    let Some(index) = pick_monitor(Some(middle), 1.0, &infos, None, logical) else {
+        return Ok(());
+    };
+    let key = monitor_key(
+        monitors[index].name().map(String::as_str),
+        &infos[index],
+        logical,
+    );
+    let mut positions = read_positions(app);
+    let mut ours = place(&infos[index], logical);
+    if let Some(offset) = positions.get(&key) {
+        ours = restore(ours, &infos[index], *offset, logical);
+    }
+    if (position.0 - ours.position.0).abs() < 1.0 && (position.1 - ours.position.1).abs() < 1.0 {
+        // Where `show_main` puts it anyway (e.g. summoned by a click on the tray icon).
+        return Ok(());
+    }
+    let outcome = dropped(&infos[index], position, size, logical);
+    log::info!("window dragged on {key}: {outcome:?}");
+    match outcome {
+        Dropped::Centre(centre) => {
+            window.set_position(desktop_position(logical, centre))?;
+            if positions.remove(&key).is_none() {
+                return Ok(());
+            }
+        }
+        Dropped::At(offset) => {
+            positions.insert(key, offset);
+        }
+    }
+    write_positions(app, &positions)
 }
 
 /// Shows and focuses the main window on the cursor's monitor, then emits `shell://shown`.
@@ -360,7 +604,7 @@ pub fn set_blur_guard<R: Runtime>(app: &AppHandle<R>, active: bool) -> Result<()
     Ok(())
 }
 
-/// Window events: debounced hide on blur, CloseRequested → hide.
+/// Window events: debounced hide on blur, CloseRequested → hide, Moved → remember a user drag.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if window.label() != MAIN_LABEL {
         return;
@@ -379,6 +623,7 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             }
         }
         WindowEvent::Focused(false) => schedule_blur_check(app),
+        WindowEvent::Moved(_) => on_moved(app),
         _ => {}
     }
 }
@@ -395,6 +640,10 @@ fn schedule_blur_check<R: Runtime>(app: &AppHandle<R>) {
         let Some(s) = app.try_state::<ShellState>() else {
             return;
         };
+        // Never hide the window out from under the mouse: decide once the drag is over.
+        while s.dragging.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(DRAG_POLL_MS)).await;
+        }
         let Ok(window) = main_window(&app) else {
             return;
         };
@@ -539,6 +788,75 @@ mod tests {
         assert_eq!(q.size, (1000.0, 600.0)); // smaller than the minimum: whole work area
         let mid = mon(0.0, 0.0, 1250.0, 840.0, 0.0, 1.0);
         assert_eq!(place(&mid, false).size, (1150.0, 772.0)); // 92 %
+    }
+
+    #[test]
+    fn remembered_position_round_trips() {
+        for (m, logical) in [
+            (mac_pair()[0], true),
+            (mac_pair()[1], true),
+            (mon(1920.0, 0.0, 3840.0, 2160.0, 48.0, 1.5), false),
+        ] {
+            let p = place(&m, logical);
+            let moved = (p.position.0 - 60.0, p.position.1 + 30.0);
+            let Dropped::At(offset) = dropped(&m, moved, p.size, logical) else {
+                panic!("60 units off centre must be remembered");
+            };
+            let r = restore(p, &m, offset, logical);
+            // Offsets are whole points: at 1.5x that is within one physical pixel.
+            assert!((r.position.0 - moved.0).abs() <= 1.0, "{r:?} {moved:?}");
+            assert!((r.position.1 - moved.1).abs() <= 1.0, "{r:?} {moved:?}");
+            assert_eq!((r.size, r.anchor), (p.size, p.anchor));
+        }
+    }
+
+    #[test]
+    fn dropping_near_the_centre_snaps() {
+        let m = mac_pair()[1];
+        let p = place(&m, true);
+        let (x, y) = p.position;
+        assert_eq!(
+            dropped(&m, (x + 24.0, y - 24.0), p.size, true),
+            Dropped::Centre((x, y))
+        );
+        // Both axes have to be close; offsets count from the frame, not the work area.
+        assert_eq!(
+            dropped(&m, (x, y + 25.0), p.size, true),
+            Dropped::At((116, 105))
+        );
+        // 24 points are 36 physical pixels at 1.5x.
+        let w = mon(0.0, 0.0, 3840.0, 2160.0, 48.0, 1.5);
+        let q = place(&w, false);
+        let at = (q.position.0 + 36.0, q.position.1);
+        assert_eq!(dropped(&w, at, q.size, false), Dropped::Centre(q.position));
+    }
+
+    #[test]
+    fn remembered_position_is_kept_inside_the_work_area() {
+        let m = mac_pair()[1]; // work area 1512×945 pt at (0, 37), window 1280×860
+        let p = place(&m, true);
+        assert_eq!(restore(p, &m, (5000, 5000), true).position, (232.0, 122.0));
+        assert_eq!(restore(p, &m, (-300, 0), true).position, (0.0, 37.0));
+        // Second screen: clamped to that screen, not to the desktop origin.
+        let right = mac_pair()[0];
+        let q = place(&right, true);
+        assert_eq!(restore(q, &right, (-1, -1), true).position, (1512.0, 25.0));
+        // A screen smaller than the minimum size: the window fills it from its corner.
+        let tiny = mon(0.0, 0.0, 1000.0, 600.0, 0.0, 1.0);
+        let t = place(&tiny, false);
+        assert_eq!(restore(t, &tiny, (90, 90), false).position, (0.0, 0.0));
+    }
+
+    #[test]
+    fn monitor_keys_tell_identical_screens_apart() {
+        let a = mon(0.0, 0.0, 5120.0, 2880.0, 60.0, 2.0);
+        let b = mon(5120.0, 0.0, 5120.0, 2880.0, 60.0, 2.0);
+        assert_eq!(monitor_key(Some("Monitor #1"), &a, true), "Monitor #1@0,0");
+        assert_eq!(
+            monitor_key(Some("Monitor #1"), &b, true),
+            "Monitor #1@2560,0"
+        );
+        assert_eq!(monitor_key(None, &b, false), "?@5120,0");
     }
 
     #[test]

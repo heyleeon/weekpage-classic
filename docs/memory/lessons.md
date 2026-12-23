@@ -167,3 +167,8 @@
 **原因**：① 被 `composes` 的文件改了，Vite 不会让引用它的模块失效，它们手里还是旧的那份。② 开发模式下每个引用方的样式表里都内联一份被组合的规则，后加载的那份会盖掉先加载的组件里同优先级的属性，结果取决于加载顺序。
 **做法**：① 改了被组合的文件就重启 dev server（只改引用方自己的文件不用）。② 共用配方里允许组件覆盖的属性（定位、底色、描边、阴影）放进 `:where(.glass)`，优先级为 0，组件自己的规则总能赢，见 `Glass.module.css` 头部注释。
 
+## 2026-12-23 08:28:55 +00:00: macOS 27 上 debug 版一启动就崩在 `set_class`；短拖动的移动事件要松手后才到
+
+**现象**：(1) debug 构建启动即 abort：`old and new class sizes were not equal … left: 536 right: 528`；release 正常。(2) 快速拖一小段，窗口动了，位置却没记住。
+**原因**：(1) 换类时 objc2 的 `AnyObject::set_class` 用 `debug_assert` 要求新旧类一样大；tao 的窗口类比 NSWindow 多一个 ivar，而这版系统上 NSPanel 和 NSWindow 一样大（都是 528）。新类更小，内存是够的。(2) tao 的 `Moved` 在短拖动里大约松手半秒后才到，那时查鼠标键已经松开。
+**做法**：(1) 直接调 `object_setClass`，自己检查「新类不比旧类大」。(2) 不要只靠鼠标键判断用户在拖，在 `performWindowDragWithEvent:` 里记下拖动开始的时间。
