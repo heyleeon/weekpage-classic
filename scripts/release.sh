@@ -19,6 +19,8 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 repo=$PWD
 
+# /usr/bin first: a lipo proxy earlier on PATH (swiftly installs one) fails when tauri merges the two architectures.
+export PATH="/usr/bin:$PATH"
 if [ -d "$HOME/.cargo/bin" ]; then
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
