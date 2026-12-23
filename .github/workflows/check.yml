@@ -1,10 +1,25 @@
 # Quality gate only: no packaging for release, no secrets.
+# Pushes and pull requests run what Linux can run. The full check (Rust on macOS) runs locally: the
+# merge hook in .githooks/ and scripts/release.sh both call scripts/check.sh. No macOS runner is used
+# here (minutes are billed at 10x), and Windows runs only when started by hand.
 name: check
 
 on:
   push:
     branches: [main]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - '.agents/**'
+      - '.claude/**'
   pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - '.agents/**'
+      - '.claude/**'
   workflow_dispatch:
 
 concurrency:
@@ -20,22 +35,12 @@ env:
   PYTHONIOENCODING: utf-8
 
 jobs:
-  macos:
-    name: macos (check.sh)
-    runs-on: macos-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
+  portable:
+    name: portable (check.sh fe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-
-      - name: Install Rust toolchain from rust-toolchain.toml
-        run: rustup toolchain install && rustc --version
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: backend
 
       - uses: pnpm/action-setup@v6
         with:
@@ -50,11 +55,13 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm -C frontend install --frozen-lockfile
 
-      - name: Run check.sh
-        run: bash scripts/check.sh
+      - name: Run check.sh fe
+        run: bash scripts/check.sh fe
 
   windows:
     name: windows (check.sh be + NSIS debug build)
+    # The only Windows verification there is; start it by hand before changing Windows code or releasing.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:

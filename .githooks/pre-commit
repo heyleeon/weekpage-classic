@@ -1,0 +1,8 @@
+#!/bin/sh
+# 合并门禁：完整检查只在本机跑，云端不用 macOS runner
+#
+# 平时提交不跑门禁，直接放过。
+# 只有一种提交要跑：完成一次合并的提交。合并有冲突、或者 pre-merge-commit 没过时，合并停在一半，
+# 改好以后用 git commit 收尾；这时 git 不调 pre-merge-commit，只调这个 hook，所以转去跑它。
+git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 || exit 0
+exec "$(dirname "$0")/pre-merge-commit"

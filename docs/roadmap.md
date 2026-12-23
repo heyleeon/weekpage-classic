@@ -29,7 +29,7 @@
 **退出条件**：清单 9 项都过了；没过的每一项都开成了待办。
 
 **设计草稿**：
-- 现状：CI（`.github/workflows/check.yml`，windows-latest）每次推送跑 `scripts/check.sh be` 和 `pnpm -C frontend tauri build --debug --bundles nsis`，所以能编译、能打 NSIS 包。真机一次都没跑过。
+- 现状：CI（`.github/workflows/check.yml`，windows-latest，2026-12-23 起只手动触发：`gh workflow run check.yml`）跑 `scripts/check.sh be` 和 `pnpm -C frontend tauri build --debug --bundles nsis`，所以能编译、能打 NSIS 包。真机一次都没跑过。
 - 分工：用户在真机上操作，agent 出命令、判读结果。
 - 身份：`tauri build` 出的是开发身份（WeekPage Dev，快捷键 Ctrl+Alt+Shift+Space）。要验 Ctrl+Alt+Space 和安装后的名字「WeekPage」，用 `pnpm -C frontend tauri:release`。
 - 平台差异都收在 `backend/src/platform/`，出问题先看那里。
