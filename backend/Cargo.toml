@@ -1,6 +1,6 @@
 [package]
 name = "weekpage"
-version = "0.2.6"
+version = "0.2.7"
 description = "WeekPage: a local-first desktop calendar, todo and task board"
 license = "MIT"
 repository = "https://github.com/heyleeon/weekpage-classic"
@@ -53,3 +53,11 @@ block2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-version = "0.1"
+
+# macOS 27 refuses to load proc-macro dylibs that rustc 1.97 stripped ("mis-aligned LINKEDIT string pool"); cargo then
+# reports "can't find crate for ..._derive". Release builds strip by default, so turn it off for both.
+[profile.release]
+strip = "none"
+
+[profile.release.build-override]
+strip = "none"
