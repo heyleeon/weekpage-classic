@@ -7,14 +7,21 @@
 //! full-screen apps (`FullScreenAuxiliary`; without it the level alone silently does nothing).
 //! Show = `makeKeyAndOrderFront`, hide = `orderOut`, always on the main thread.
 
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
 use objc2::runtime::AnyObject;
-use objc2::{ClassType, MainThreadOnly, define_class};
+use objc2::{ClassType, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSFloatingWindowLevel, NSPanel, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSEvent, NSFloatingWindowLevel, NSPanel, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSWorkspace,
 };
 use tauri::{Runtime, WebviewWindow};
 
 use crate::error::AppError;
+
+/// When the last window drag started (a click on a drag region counts, moved or not).
+static LAST_DRAG: Mutex<Option<Instant>> = Mutex::new(None);
 
 define_class!(
     #[unsafe(super(NSPanel))]
@@ -31,6 +38,14 @@ define_class!(
         #[unsafe(method(canBecomeMainWindow))]
         fn can_become_main_window(&self) -> bool {
             false
+        }
+
+        /// Every window drag goes through here (`start_dragging` ends in this call).
+        #[unsafe(method(performWindowDragWithEvent:))]
+        fn perform_window_drag(&self, event: &NSEvent) {
+            *LAST_DRAG.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+            // SAFETY: same selector and argument as the overridden method.
+            let _: () = unsafe { msg_send![super(self), performWindowDragWithEvent: event] };
         }
     }
 );
@@ -52,11 +67,22 @@ pub fn convert<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), AppError> {
     if ptr.is_null() {
         return Err(AppError::platform("main window has no NSWindow"));
     }
-    // SAFETY: WeekPagePanel adds no ivars, so swapping the class of a live NSWindow in place is
-    // layout-compatible (same technique as tauri-nspanel).
+    // SAFETY: WeekPagePanel adds no ivars. The object was allocated for its old class, so the new
+    // class must not be larger; it may be smaller. It is on macOS 27: tao's window class has one
+    // ivar more than NSWindow, and NSPanel is no longer bigger than NSWindow (528 vs 536 bytes).
+    // `AnyObject::set_class` insists on equal sizes and aborts debug builds there, so call the
+    // runtime directly after checking the condition that matters.
     unsafe {
-        let obj: &AnyObject = &*(ptr as *const AnyObject);
-        AnyObject::set_class(obj, WeekPagePanel::class());
+        let obj = ptr as *mut AnyObject;
+        let new_class = WeekPagePanel::class();
+        let old_size = (*obj).class().instance_size();
+        let new_size = new_class.instance_size();
+        if new_size > old_size {
+            return Err(AppError::platform(format!(
+                "panel class ({new_size} bytes) does not fit the window ({old_size} bytes)"
+            )));
+        }
+        objc2::ffi::object_setClass(obj, new_class);
     }
     let panel = panel_of(window).ok_or_else(|| AppError::platform("panel conversion failed"))?;
     panel.setStyleMask(panel.styleMask() | NSWindowStyleMask::NonactivatingPanel);
@@ -105,4 +131,18 @@ pub fn hide<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), AppError> {
 /// True when the user turned on "Reduce transparency" (the frontend then paints a solid ring).
 pub fn reduce_transparency() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+}
+
+/// True while any mouse button is down, wherever the pointer is.
+pub fn mouse_pressed() -> bool {
+    NSEvent::pressedMouseButtons() != 0
+}
+
+/// True for two seconds after a window drag started. The move events of a short, quick drag
+/// arrive only about half a second after the mouse is released, so the button alone misses it.
+pub fn drag_just_started() -> bool {
+    LAST_DRAG
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
 }

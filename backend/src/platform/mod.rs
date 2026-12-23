@@ -187,6 +187,35 @@ pub fn logical_desktop() -> bool {
     cfg!(target_os = "macos")
 }
 
+/// True when a window move right now is the user's drag, not ours or the system's.
+/// Other platforms: always false, so window positions are not remembered there.
+pub fn user_drags_window() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_panel::mouse_pressed() || macos_panel::drag_just_started()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        mouse_pressed()
+    }
+}
+
+/// True while a mouse button is held down.
+pub fn mouse_pressed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_panel::mouse_pressed()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::mouse_pressed()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
 /// Shows and focuses the window. macOS: `makeKeyAndOrderFront` on the main thread.
 pub fn show_panel<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), AppError> {
     #[cfg(target_os = "macos")]

@@ -44,6 +44,8 @@ pub struct ShellState {
     pub(crate) shown_at: Mutex<Option<Instant>>,
     /// Bumped on every focus change; a pending blur check is stale once it moved on.
     pub(crate) focus_seq: AtomicU64,
+    /// The user is dragging the window (see `window::on_moved`): a focus loss must wait.
+    pub(crate) dragging: AtomicBool,
     /// Global shortcut registration (see `shortcut.rs`).
     pub(crate) shortcut: Mutex<shortcut::Registration>,
     /// Serialises re-registrations (never held while emitting).
@@ -66,6 +68,7 @@ impl ShellState {
             autostart_launch,
             shown_at: Mutex::new(None),
             focus_seq: AtomicU64::new(0),
+            dragging: AtomicBool::new(false),
             shortcut: Mutex::new(shortcut::Registration::default()),
             shortcut_op: Mutex::new(()),
             shortcut_failure_notified: AtomicBool::new(false),

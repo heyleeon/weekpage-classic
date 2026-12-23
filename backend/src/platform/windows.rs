@@ -31,3 +31,18 @@ pub fn apply_effects<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), AppErr
     log::info!("window effects: Mica applied");
     Ok(())
 }
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetAsyncKeyState(key: i32) -> i16;
+}
+
+/// True while the left or right mouse button is down (either may be the primary one).
+pub fn mouse_pressed() -> bool {
+    const VK_LBUTTON: i32 = 1;
+    const VK_RBUTTON: i32 = 2;
+    // SAFETY: no pointers involved; the sign bit is "down right now".
+    [VK_LBUTTON, VK_RBUTTON]
+        .iter()
+        .any(|&k| unsafe { GetAsyncKeyState(k) } < 0)
+}
